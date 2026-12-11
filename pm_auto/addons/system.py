@@ -22,6 +22,7 @@ import time
 import asyncio
 
 from .system_diagnostics import collect_system_diagnostics
+from .storage_diagnostics import collect_storage_diagnostics
 
 class SystemAddon(Addon):
     def __init__(self, *args, **kwargs):
@@ -35,6 +36,7 @@ class SystemAddon(Addon):
         # and need to be removed from data
         self.disk_keys = []
         self.diagnostic_keys = set()
+        self.storage_diagnostic_keys = set()
 
     @log_error
     def fetch_ip_data(self):
@@ -122,6 +124,32 @@ class SystemAddon(Addon):
         )
         self.diagnostic_keys = keys
 
+    async def task_storage_diagnostics(self):
+        # SMART subprocesses must not block the event loop.
+        loop = asyncio.get_running_loop()
+
+        data = await loop.run_in_executor(
+            None,
+            collect_storage_diagnostics,
+            self.log,
+        )
+
+        if not self.running:
+            return
+
+        keys = set(data)
+        delete_keys = sorted(
+            self.storage_diagnostic_keys - keys
+        )
+
+        self.event.publish(
+            'data_changed',
+            data,
+            delete_keys=delete_keys,
+        )
+
+        self.storage_diagnostic_keys = keys
+
     @log_error
     def task_3s(self):
         data = {}
@@ -162,6 +190,9 @@ class SystemAddon(Addon):
         await self.tasks.run_periodically(self.task_1s, 1)
         await self.tasks.run_periodically(self.task_5s, 5)
         await self.tasks.run_periodically(self.task_diagnostics, 5)
+        await self.tasks.run_periodically(
+            self.task_storage_diagnostics, 120
+        )
         while self.running:
             await asyncio.sleep(1)
 
